@@ -755,7 +755,7 @@ select.pill { appearance: none; padding-right: 14px; }
           <div class="photos" id="photos"></div>
           <p class="note" id="photoNote">Pulsa «Buscar fotos» y elige en la galería todas las fotos de ese día, sin preocuparte de cuáles: Senda se queda con las que hiciste durante la actividad y te deja marcar las que quieres publicar.</p>
           <p class="busy" id="photoBusy" hidden></p>
-          <button class="trip-link" id="btnPhotosManual" type="button" hidden>Elegir fotos a mano</button>
+          <button class="trip-link" id="btnPhotosManual" type="button" hidden>Elegir fotos a mano (también de Google Fotos)</button>
         </div>
 
         <div class="section">
@@ -1058,6 +1058,9 @@ select.pill { appearance: none; padding-right: 14px; }
 const LANG = (() => { try { const s = localStorage.getItem('senda.lang'); if (s === 'es' || s === 'en') return s; } catch {} return /^es\b/i.test(navigator.language || 'es') ? 'es' : 'en'; })();
 const LOC = LANG === 'en' ? 'en-GB' : 'es-ES';
 const EN = {
+"Elige las fotos del día de la actividad. Las de Google Fotos pueden tardar un poco en llegar…": "Choose the photos from the day of the activity. Google Photos ones may take a moment to arrive…",
+"Fotos de Google Fotos": "Photos from Google Photos",
+"«Elegir fotos a mano» abre ahora el selector de fotos de Android, que enseña juntas las del móvil y las que solo tienes en Google Fotos. Elige las de ese día y Senda coloca solas las que hiciste durante la actividad.": "“Choose photos by hand” now opens Android's photo picker, which shows your phone's photos together with the ones you only have in Google Photos. Pick that day's photos and Senda places the ones taken during the activity by itself.",
 "Compartir enlace": "Share link",
 "Enlace copiado.": "Link copied.",
 "Cargando…": "Loading…",
@@ -1602,6 +1605,7 @@ const EN = {
 "o": "or"
 };
 const ENH = {
+"Elegir fotos a mano (también de Google Fotos)": "Choose photos by hand (Google Photos too)",
 "Otras apps de DanLab": "Other DanLab apps",
 "Todas gratis y sin publicidad": "All free and ad-free",
 "Cerrar": "Close",
@@ -2150,7 +2154,7 @@ function analyze(act) {
 const $ = id => document.getElementById(id);
 const STORE_KEY = 'senda.historial.v1';
 const TRIP_KEY = 'senda.viajes.v1';
-const APP_VERSION = '3.6.1';
+const APP_VERSION = '3.7.0';
 const COFFEE_URL = 'https://paypal.me/AndySans';
 // Las versiones nuevas se publican en las Releases del repositorio público de Senda en GitHub
 const UPDATE_URL = 'https://api.github.com/repos/monster3dani/senda/releases/latest';
@@ -2197,6 +2201,9 @@ const kindName = k => (KINDS[k] || KINDS.walk).name;
 const kindIcon = k => (KINDS[k] || KINDS.walk).icon;
 // ---------- Novedades de cada versión (la más nueva primero) ----------
 const CHANGELOG = [
+  { v: '3.7.0', items: [
+    [Tx('☁️'), Tx('Fotos de Google Fotos'), Tx('«Elegir fotos a mano» abre ahora el selector de fotos de Android, que enseña juntas las del móvil y las que solo tienes en Google Fotos. Elige las de ese día y Senda coloca solas las que hiciste durante la actividad.')]
+  ] },
   { v: '3.6.0', items: [
     [Tx('🧪'), Tx('Otras apps de DanLab'), Tx('En «Acerca de Senda» puedes ver mis otras apps, todas gratis y sin publicidad.')]
   ] },
@@ -4403,6 +4410,8 @@ async function addPhotos(files) {
     if (i % 5 === 0 || i === files.length) busy.textContent = Tx`Revisando fotos: ${i} de ${files.length}…`;
     let meta = null;
     try { meta = await exifr.parse(file); } catch { meta = null; }
+    // si la foto no trae su hora dentro, se usa la que da el selector de fotos de Android
+    if (!photoTimeOf(meta) && file._taken) meta = Object.assign({}, meta || {}, { DateTimeOriginal: new Date(file._taken) });
     const m = matchPhoto(meta, A.points, A);
     const src = 'f:' + file.name + ':' + (photoTimeOf(meta) || file.size);
     if (have.has(src)) { repeated++; continue; }
@@ -4421,6 +4430,32 @@ async function addPhotos(files) {
   if (loose) info += Tx`${loose} ${loose === 1 ? Tx('foto no tiene') : Tx('fotos no tienen')} la hora de la actividad (pasa con las de WhatsApp): al publicar, te pediré que toques en el mapa o en el perfil dónde ${loose === 1 ? Tx('ponerla') : Tx('ponerlas')}. `;
   info += Tx('Desmarca las que no quieras publicar.');
   openPick(found.map(f => ({ ...f, url: URL.createObjectURL(f.file), on: true })), info);
+}
+// Selector de fotos de Android: enseña juntas las del móvil y las de la nube (Google Fotos)
+const NativePicker = NATIVE ? CAP.registerPlugin('SendaPicker') : null;
+async function pickPhotosNative() {
+  if (!NativePicker) { $('photoInput').click(); return; }
+  const busy = $('photoBusy');
+  let r;
+  try {
+    busy.hidden = false; busy.textContent = Tx('Elige las fotos del día de la actividad. Las de Google Fotos pueden tardar un poco en llegar…');
+    r = await NativePicker.pickPhotos();
+  } catch (e) { console.error(e); busy.hidden = true; $('photoInput').click(); return; }
+  const list = (r && r.photos) || [];
+  const files = [];
+  for (let i = 0; i < list.length; i++) {
+    const p = list[i];
+    busy.textContent = Tx`Revisando fotos: ${i + 1} de ${list.length}…`;
+    try {
+      const b = await (await fetch(CAP.convertFileSrc('file://' + p.path))).blob();
+      const f = new File([b], p.name || 'foto.jpg', { type: b.type || 'image/jpeg', lastModified: p.taken || Date.now() });
+      if (p.taken) f._taken = p.taken;
+      files.push(f);
+    } catch (e) { console.error(e); }
+  }
+  busy.hidden = true;
+  if (files.length) addPhotos(files);
+  else if (list.length) toast(Tx('No se ha podido leer ninguna foto.'));
 }
 async function findNativePhotos() {
   if (!A.hasTime) { toast(Tx('Esta actividad no tiene horas, así que no se pueden buscar sus fotos.')); return; }
@@ -6341,7 +6376,7 @@ $('btnDelAct').onclick = () => {
   toast(Tx('Actividad borrada.'));
 };
 $('btnPhotos').onclick = () => NATIVE ? findNativePhotos() : $('photoInput').click();
-$('btnPhotosManual').onclick = () => $('photoInput').click();
+$('btnPhotosManual').onclick = pickPhotosNative;
 if (NATIVE) {
   $('btnPhotosManual').hidden = false;
   $('photoNote').textContent = Tx('Pulsa «Buscar fotos» y Senda mirará en tu galería las fotos que hiciste durante la actividad para que elijas cuáles publicar.');

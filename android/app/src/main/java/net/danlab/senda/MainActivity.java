@@ -12,6 +12,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SendaDrivePlugin.class);
         registerPlugin(SendaSharePlugin.class);
         registerPlugin(SendaAppsPlugin.class);
+        registerPlugin(SendaPickerPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }
