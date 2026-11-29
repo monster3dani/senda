@@ -2150,7 +2150,7 @@ function analyze(act) {
 const $ = id => document.getElementById(id);
 const STORE_KEY = 'senda.historial.v1';
 const TRIP_KEY = 'senda.viajes.v1';
-const APP_VERSION = '3.6.0';
+const APP_VERSION = '3.6.1';
 const COFFEE_URL = 'https://paypal.me/AndySans';
 // Las versiones nuevas se publican en las Releases del repositorio público de Senda en GitHub
 const UPDATE_URL = 'https://api.github.com/repos/monster3dani/senda/releases/latest';
@@ -2561,10 +2561,11 @@ async function fetchMissingTowns() {
   if (!list.length) return;
   $('townsFetch').disabled = true;
   let k = 0;
-  for (const e of list) {
-    k++; $('townsFetch').textContent = Tx`Buscando pueblos… ${k} de ${list.length}`;
+  $('townsFetch').textContent = Tx`Buscando pueblos… ${0} de ${list.length}`;
+  await pool(list, 3, async e => {
     await fetchTownsInBackground([unpackActivity(e)]);
-  }
+    $('townsFetch').textContent = Tx`Buscando pueblos… ${++k} de ${list.length}`;
+  });
   $('townsFetch').disabled = false; $('townsFetch').textContent = Tx('Buscar los pueblos que faltan');
   if ($('statsView').classList.contains('on')) renderStatsMap();
 }
@@ -3717,14 +3718,14 @@ async function openFiles(files) {
   }
 }
 async function fetchTownsInBackground(acts) {
-  for (const a of acts) {
+  await pool(acts, 3, async a => {
     const list = loadHistory(); const e = list.find(x => x.id === a.id);
-    if (!e || e.towns) continue;
+    if (!e || e.towns) return;
     const res = await queryTowns(a.points, a.distance, a.kind);
-    if (!res) continue;
+    if (!res) return;
     const l2 = loadHistory(); const e2 = l2.find(x => x.id === a.id);
     if (e2) { e2.towns = res; saveHistory(l2); }
-  }
+  });
   if (A && A.isTrip) { A.stages = A.stages.map(s => { const e = loadHistory().find(x => x.id === s.id); if (e) s.cachedTowns = e.towns || null; return s; }); loadTowns(); }
 }
 // ---------- Viajes ----------
@@ -4607,32 +4608,64 @@ function openLightbox(ph) {
 
 // ---------- Poblaciones cercanas ----------
 const PLACE_LABEL = { city: Tx('Ciudad'), town: Tx('Población'), village: Tx('Pueblo'), hamlet: Tx('Aldea'), suburb: Tx('Barrio'), locality: Tx('Paraje'), isolated_dwelling: Tx('Casa aislada') };
-async function queryTowns(P, distance, kind) {
-  const n = Math.min(distance > 30000 ? 80 : 40, P.length);
-  const sample = [];
-  for (let k = 0; k < n; k++) { const q = P[Math.floor(k * (P.length - 1) / Math.max(1, n - 1))]; sample.push(q.lat.toFixed(5), q.lon.toFixed(5)); }
-  const radius = KINDS[kind] && KINDS[kind].bike ? 2000 : distance > 30000 ? 2500 : 5000;
-  // ciudades y pueblos grandes con más radio, para que no se escapen (por ejemplo, al llegar a Santiago)
-  const query = `[out:json][timeout:40];(node(around:${radius},${sample.join(',')})["place"~"^(village|hamlet|locality)$"]["name"];node(around:${Math.max(radius, 6000)},${sample.join(',')})["place"~"^(city|town)$"]["name"];);out body 400;`;
-  const endpoints = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
-  let data = null;
-  for (const url of endpoints) {
-    try {
-      const r = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(query), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
-      if (r.ok) {
+// Servidores de Overpass (datos de OpenStreetMap). Se pregunta a varios escalonadamente y se usa el primero que conteste bien.
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+async function overpassFirst(query, timeoutMs = 25000) {
+  const ctls = OVERPASS.map(() => new AbortController());
+  let done = false;
+  const killer = setTimeout(() => ctls.forEach(c => c.abort()), timeoutMs);
+  const ask = (url, i) => new Promise((res, rej) => {
+    // el primero sale ya; los demás, cada 2,5 s si nadie ha contestado (para no cargar a todos a la vez)
+    setTimeout(async () => {
+      if (done) return rej(new Error('ya'));
+      try {
+        const r = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(query), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ctls[i].signal });
+        if (!r.ok) throw new Error(r.status);
         const j = await r.json();
-        // si el servidor estaba saturado responde sin datos y con un aviso: eso no es "no hay pueblos"
-        if (j && Array.isArray(j.elements) && !(j.remark && /error|timeout|out of memory/i.test(j.remark) && !j.elements.length)) { data = j; break; }
-      }
-    } catch (e) { /* probar el siguiente */ }
+        // si el servidor está saturado responde sin datos y con un aviso: eso no es "no hay pueblos"
+        if (!j || !Array.isArray(j.elements) || (j.remark && /error|timeout|out of memory/i.test(j.remark) && !j.elements.length)) throw new Error('remark');
+        res(j);
+      } catch (e) { rej(e); }
+    }, i * 2500);
+  });
+  try { const j = await Promise.any(OVERPASS.map(ask)); done = true; return j; }
+  catch { return null; }
+  finally { done = true; clearTimeout(killer); ctls.forEach(c => c.abort()); }
+}
+// Hace varias tareas a la vez (n como mucho)
+async function pool(items, n, fn) {
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) { const k = i++; await fn(items[k], k); } }));
+}
+async function queryTowns(P, distance, kind) {
+  if (!P || P.length < 2) return [];
+  const radius = KINDS[kind] && KINDS[kind].bike ? 2000 : distance > 30000 ? 2500 : 5000;
+  const bigR = Math.max(radius, 6000);
+  // La ruta se parte en trozos de unos 10 km y se piden los pueblos de la caja de cada trozo:
+  // es la consulta más rápida que hay; luego aquí se mira qué pueblos quedan cerca de la ruta.
+  const chunks = Math.max(1, Math.min(40, Math.ceil(distance / 10000)));
+  const per = Math.ceil(P.length / chunks);
+  const box = (pts, r) => {
+    let a = 90, b = -90, c = 180, d = -180;
+    for (const q of pts) { a = Math.min(a, q.lat); b = Math.max(b, q.lat); c = Math.min(c, q.lon); d = Math.max(d, q.lon); }
+    const dl = r / 111320, dn = r / (111320 * Math.cos((a + b) / 2 * Math.PI / 180));
+    return [a - dl, c - dn, b + dl, d + dn].map(v => v.toFixed(4)).join(',');
+  };
+  let parts = '';
+  for (let k = 0; k < chunks; k++) {
+    const seg = P.slice(k * per, Math.min(P.length, (k + 1) * per + 1));
+    if (!seg.length) continue;
+    parts += `node["place"~"^(village|hamlet|locality)$"]["name"](${box(seg, radius)});node["place"~"^(city|town)$"]["name"](${box(seg, bigR)});`;
   }
+  const data = await overpassFirst(`[out:json][timeout:25];(${parts});out body qt 3000;`);
   if (!data) return null;
   const sampled = P.filter((_, i) => i % Math.max(1, Math.floor(P.length / 400)) === 0);
-  const all = data.elements.map(el => {
+  const seenEl = new Set();
+  const all = data.elements.filter(el => el.tags && el.tags.name && !seenEl.has(el.id) && seenEl.add(el.id)).map(el => {
     let best = Infinity, bi = 0;
     sampled.forEach((q, i) => { const dd = haversine(q, { lat: el.lat, lon: el.lon }); if (dd < best) { best = dd; bi = i; } });
     return { name: el.tags.name, type: el.tags.place, lat: el.lat, lon: el.lon, dist: best, pos: bi / sampled.length };
-  }).sort((a, b) => a.dist - b.dist);
+  }).filter(x => x.dist <= ((x.type === 'city' || x.type === 'town') ? bigR : radius)).sort((a, b) => a.dist - b.dist);
   // se guardan siempre las ciudades y pueblos grandes cercanos, y los más cercanos del resto
   const big = all.filter(x => (x.type === 'city' || x.type === 'town') && x.dist < 6000);
   const rest = all.filter(x => !big.includes(x)).slice(0, 30);
@@ -4645,12 +4678,12 @@ async function refreshTowns() {
   $('places').innerHTML = ''; $('placesNote').style.display = '';
   let ok = 0, fail = 0;
   const list = cur.isTrip ? cur.stages : [cur];
-  for (let i = 0; i < list.length; i++) {
-    $('placesNote').textContent = list.length > 1 ? Tx`Buscando poblaciones… etapa ${i + 1} de ${list.length}` : Tx('Buscando poblaciones cerca de la ruta…');
-    const s = list[i];
+  $('placesNote').textContent = list.length > 1 ? Tx`Buscando poblaciones… etapa ${0} de ${list.length}` : Tx('Buscando poblaciones cerca de la ruta…');
+  await pool(list, 3, async s => {
     const res = await queryTowns(s.points, s.distance, s.kind);
     if (res) { s.cachedTowns = res; saveTowns(s.id, res); ok++; } else fail++;
-  }
+    if (list.length > 1) $('placesNote').textContent = Tx`Buscando poblaciones… etapa ${ok + fail} de ${list.length}`;
+  });
   btn.disabled = false;
   if (A !== cur) return;
   if (!ok) { $('placesNote').textContent = Tx('El servicio de mapas no ha respondido. Prueba otra vez en un rato.'); return; }
@@ -5655,13 +5688,15 @@ async function v3EnsureTowns() {
   const saveTowns = (id, res) => { const l = loadHistory(); const e = l.find(x => x.id === id); if (e) { e.towns = res; saveHistory(l); } };
   if (cur.isTrip) {
     const missing = cur.stages.filter(s => !s.cachedTowns);
-    for (let i = 0; i < missing.length; i++) {
+    let k = 0;
+    if (missing.length) $('v3status').textContent = Tx`Buscando los pueblos del recorrido… ${0} de ${missing.length}`;
+    await pool(missing, 3, async s => {
       if (!$('view3d').classList.contains('on')) return;
-      $('v3status').textContent = Tx`Buscando los pueblos del recorrido… ${i + 1} de ${missing.length}`;
-      const s = missing[i];
       const res = await queryTowns(s.points, s.distance, s.kind);
       if (res) { s.cachedTowns = res; saveTowns(s.id, res); }
-    }
+      $('v3status').textContent = Tx`Buscando los pueblos del recorrido… ${++k} de ${missing.length}`;
+    });
+    if (!$('view3d').classList.contains('on')) return;
     if (missing.length && A === cur) loadTowns();
   } else if (!cur.cachedTowns) {
     $('v3status').textContent = Tx('Buscando los pueblos del recorrido…');
