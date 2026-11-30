@@ -315,6 +315,9 @@ button { cursor: pointer; }
 .dl-app .dl-btns button { padding: 8px 14px; font-size: 15px; }
 .dl-app img.dl-qr { grid-column: 2; width: 150px; height: 150px; margin-top: 8px; background: #fff; padding: 6px; border-radius: 8px; }
 .apps-msg { color: var(--muted); padding: 10px 0; }
+.find-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
+.find-chips button { border: 2px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 10px; padding: 8px 12px; font-weight: 700; font-size: 16px; }
+.find-chips button.copied { border-color: var(--gr); }
 
 /* Health Connect */
 .hc-bar { position: fixed; z-index: 2250; left: 10px; right: 10px; top: calc(66px + env(safe-area-inset-top, 0px));
@@ -912,6 +915,15 @@ select.pill { appearance: none; padding-right: 14px; }
     <div class="modal-actions"><button class="btn-line" id="aboutUpdate" type="button" hidden>Buscar actualizaciones</button><button class="btn-main" id="aboutClose" type="button">Cerrar</button></div>
   </div>
 </div>
+<div class="modal" id="findModal" role="dialog" aria-modal="true" aria-labelledby="findTitle">
+  <div class="modal-box">
+    <h2 id="findTitle">Encontrar las fotos de ese día</h2>
+    <p>Senda no puede abrir tus fotos directamente en un día, pero el selector de Android tiene buscador. Al abrirlo, toca la <b>lupa</b> o la barra de búsqueda y pega uno de estos textos (el primero ya está copiado):</p>
+    <div class="find-chips" id="findChips"></div>
+    <p class="note">Si tu selector no tiene buscador, ve a la pestaña de álbumes o desliza hasta esa fecha.</p>
+    <div class="modal-actions"><button class="btn-line" id="findCancel" type="button">Cancelar</button><button class="btn-main" id="findGo" type="button">Abrir mis fotos</button></div>
+  </div>
+</div>
 <div class="modal" id="appsModal" role="dialog" aria-modal="true" aria-labelledby="appsTitle">
   <div class="modal-box apps-box">
     <h2 id="appsTitle">Otras apps de DanLab</h2>
@@ -1058,6 +1070,7 @@ select.pill { appearance: none; padding-right: 14px; }
 const LANG = (() => { try { const s = localStorage.getItem('senda.lang'); if (s === 'es' || s === 'en') return s; } catch {} return /^es\b/i.test(navigator.language || 'es') ? 'es' : 'en'; })();
 const LOC = LANG === 'en' ? 'en-GB' : 'es-ES';
 const EN = {
+"Copiado: «{}»": "Copied: “{}”",
 "Elige las fotos del día de la actividad. Las de Google Fotos pueden tardar un poco en llegar…": "Choose the photos from the day of the activity. Google Photos ones may take a moment to arrive…",
 "Fotos de Google Fotos": "Photos from Google Photos",
 "«Elegir fotos a mano» abre ahora el selector de fotos de Android, que enseña juntas las del móvil y las que solo tienes en Google Fotos. Elige las de ese día y Senda coloca solas las que hiciste durante la actividad.": "“Choose photos by hand” now opens Android's photo picker, which shows your phone's photos together with the ones you only have in Google Photos. Pick that day's photos and Senda places the ones taken during the activity by itself.",
@@ -1605,6 +1618,13 @@ const EN = {
 "o": "or"
 };
 const ENH = {
+"Encontrar las fotos de ese día": "Find the photos from that day",
+"Senda no puede abrir tus fotos directamente en un día, pero el selector de Android tiene buscador. Al abrirlo, toca la": "Senda can't open your photos straight at a date, but Android's picker has a search. When it opens, tap the",
+"lupa": "magnifying glass",
+"o la barra de búsqueda y pega uno de estos textos (el primero ya está copiado):": "or the search bar and paste one of these (the first one is already copied):",
+"Si tu selector no tiene buscador, ve a la pestaña de álbumes o desliza hasta esa fecha.": "If your picker has no search, use the albums tab or scroll to that date.",
+"Abrir mis fotos": "Open my photos",
+"Cancelar": "Cancel",
 "Elegir fotos a mano (también de Google Fotos)": "Choose photos by hand (Google Photos too)",
 "Otras apps de DanLab": "Other DanLab apps",
 "Todas gratis y sin publicidad": "All free and ad-free",
@@ -2154,7 +2174,7 @@ function analyze(act) {
 const $ = id => document.getElementById(id);
 const STORE_KEY = 'senda.historial.v1';
 const TRIP_KEY = 'senda.viajes.v1';
-const APP_VERSION = '3.7.0';
+const APP_VERSION = '3.7.1';
 const COFFEE_URL = 'https://paypal.me/AndySans';
 // Las versiones nuevas se publican en las Releases del repositorio público de Senda en GitHub
 const UPDATE_URL = 'https://api.github.com/repos/monster3dani/senda/releases/latest';
@@ -4433,6 +4453,28 @@ async function addPhotos(files) {
 }
 // Selector de fotos de Android: enseña juntas las del móvil y las de la nube (Google Fotos)
 const NativePicker = NATIVE ? CAP.registerPlugin('SendaPicker') : null;
+async function copyText(s) {
+  try { await navigator.clipboard.writeText(s); return true; } catch {}
+  try { const ta = document.createElement('textarea'); ta.value = s; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok; } catch { return false; }
+}
+// Antes de abrir el selector: textos para pegar en su buscador (la fecha y el pueblo)
+function openFindPhotos() {
+  if (!A || !A.start) { pickPhotosNative(); return; }
+  const d = new Date(A.start);
+  const opts = [`${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`];
+  const tw = (A.cachedTowns || towns || []).filter(t => t.type !== 'locality' && t.dist < 3000);
+  const big = tw.find(t => t.type === 'city' || t.type === 'town') || tw[0];
+  if (big) opts.push(big.name);
+  opts.push(`${MONTHS[d.getMonth()]} ${d.getFullYear()}`);
+  const box = $('findChips'); box.innerHTML = '';
+  opts.forEach((s, i) => {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = s;
+    b.onclick = async () => { box.querySelectorAll('button').forEach(x => x.classList.remove('copied')); if (await copyText(s)) { b.classList.add('copied'); toast(Tx`Copiado: «${s}»`); } };
+    box.appendChild(b);
+    if (i === 0) copyText(s).then(ok => ok && b.classList.add('copied'));
+  });
+  $('findModal').classList.add('on');
+}
 async function pickPhotosNative() {
   if (!NativePicker) { $('photoInput').click(); return; }
   const busy = $('photoBusy');
@@ -6376,7 +6418,9 @@ $('btnDelAct').onclick = () => {
   toast(Tx('Actividad borrada.'));
 };
 $('btnPhotos').onclick = () => NATIVE ? findNativePhotos() : $('photoInput').click();
-$('btnPhotosManual').onclick = pickPhotosNative;
+$('btnPhotosManual').onclick = () => NativePicker ? openFindPhotos() : pickPhotosNative();
+$('findGo').onclick = () => { $('findModal').classList.remove('on'); pickPhotosNative(); };
+$('findCancel').onclick = () => $('findModal').classList.remove('on');
 if (NATIVE) {
   $('btnPhotosManual').hidden = false;
   $('photoNote').textContent = Tx('Pulsa «Buscar fotos» y Senda mirará en tu galería las fotos que hiciste durante la actividad para que elijas cuáles publicar.');
