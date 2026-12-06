@@ -2174,7 +2174,7 @@ function analyze(act) {
 const $ = id => document.getElementById(id);
 const STORE_KEY = 'senda.historial.v1';
 const TRIP_KEY = 'senda.viajes.v1';
-const APP_VERSION = '3.7.1';
+const APP_VERSION = '3.8.0';
 const COFFEE_URL = 'https://paypal.me/AndySans';
 // Las versiones nuevas se publican en las Releases del repositorio público de Senda en GitHub
 const UPDATE_URL = 'https://api.github.com/repos/monster3dani/senda/releases/latest';
@@ -2183,7 +2183,8 @@ const NATIVE = !!(CAP && CAP.isNativePlatform && CAP.isNativePlatform());
 const NativePhotos = NATIVE ? CAP.registerPlugin('SendaPhotos') : null;
 const NativeFS = NATIVE ? CAP.registerPlugin('Filesystem') : null;
 const NativeShare = NATIVE ? CAP.registerPlugin('Share') : null;
-const NativeUpdate = NATIVE ? CAP.registerPlugin('SendaUpdate') : null;
+// La versión de Google Play no trae actualizador propio: se actualiza desde Play
+const NativeUpdate = NATIVE && (!CAP.isPluginAvailable || CAP.isPluginAvailable('SendaUpdate')) ? CAP.registerPlugin('SendaUpdate') : null;
 const NativeHealth = NATIVE ? CAP.registerPlugin('SendaHealth') : null;
 const NativeApp = NATIVE ? CAP.registerPlugin('App') : null;
 const NativeInbox = NATIVE ? CAP.registerPlugin('SendaShare') : null;
@@ -6267,7 +6268,7 @@ async function startUpdate(v) {
   }
 }
 async function checkUpdate(manual) {
-  if (!NATIVE) return;
+  if (!NativeUpdate) return;
   if (!manual && Date.now() - lastUpdateCheck < 3 * 3600000) return;
   lastUpdateCheck = Date.now();
   try {
@@ -6291,7 +6292,7 @@ async function checkUpdate(manual) {
     if (manual) toast(Tx('No se ha podido comprobar. Revisa la conexión.'));
   }
 }
-if (NATIVE) {
+if (NativeUpdate) {
   $('aboutUpdate').hidden = false;
   $('aboutUpdate').onclick = () => { $('aboutModal').classList.remove('on'); checkUpdate(true); };
   setTimeout(() => checkUpdate(false), 2500);

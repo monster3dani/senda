@@ -52,23 +52,26 @@ jobs:
       - name: Copiar la app al proyecto Android
         run: npx cap sync android
 
-      - name: Fabricar el APK
+      - name: Fabricar el APK (GitHub) y el AAB (Google Play)
         working-directory: android
         env:
           SENDA_KEYSTORE_PASSWORD: ${{ secrets.SENDA_KEYSTORE_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon --stacktrace
+          ./gradlew assembleGithubRelease bundlePlayRelease --no-daemon --stacktrace
 
-      - name: Poner nombre al APK
+      - name: Poner nombre al APK y al AAB
         run: |
           mkdir -p salida
-          cp android/app/build/outputs/apk/release/app-release.apk "salida/Senda-${SENDA_VERSION}.apk"
+          cp android/app/build/outputs/apk/github/release/app-github-release.apk "salida/Senda-${SENDA_VERSION}.apk"
+          cp android/app/build/outputs/bundle/playRelease/app-play-release.aab "salida/Senda-${SENDA_VERSION}-GooglePlay.aab"
 
       - name: Publicar el APK en Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: senda-${{ env.SENDA_VERSION }}-${{ github.run_number }}
           name: Senda ${{ env.SENDA_VERSION }} (fabricación ${{ github.run_number }})
-          files: salida/*.apk
+          files: |
+            salida/*.apk
+            salida/*.aab
           make_latest: true

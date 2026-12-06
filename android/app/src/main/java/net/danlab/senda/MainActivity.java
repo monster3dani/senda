@@ -7,7 +7,8 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(SendaPhotosPlugin.class);
-        registerPlugin(SendaUpdatePlugin.class);
+        // La versión de Google Play se actualiza desde Play, sin actualizador propio
+        if (!"play".equals(BuildConfig.FLAVOR)) registerPlugin(SendaUpdatePlugin.class);
         registerPlugin(SendaHealthPlugin.class);
         registerPlugin(SendaDrivePlugin.class);
         registerPlugin(SendaSharePlugin.class);

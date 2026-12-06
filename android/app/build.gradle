@@ -10,7 +10,7 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         // Cada fabricación en GitHub sube el número, así el APK nuevo se instala encima del anterior
         versionCode ((System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger() + 100)
-        versionName "3.7.1"
+        versionName "3.8.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -20,6 +20,17 @@ android {
     }
     kotlinOptions {
         jvmTarget = '21'
+    }
+    buildFeatures {
+        buildConfig true
+    }
+    // Dos versiones de la misma app:
+    //  - github: la de siempre, que se actualiza sola desde GitHub
+    //  - play: para Google Play, sin actualizador propio (Play no lo permite)
+    flavorDimensions "tienda"
+    productFlavors {
+        github { dimension "tienda" }
+        play { dimension "tienda" }
     }
     lint {
         checkReleaseBuilds false
