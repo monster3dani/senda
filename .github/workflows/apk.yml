@@ -65,6 +65,8 @@ jobs:
           mkdir -p salida
           cp android/app/build/outputs/apk/github/release/app-github-release.apk "salida/Senda-${SENDA_VERSION}.apk"
           cp android/app/build/outputs/bundle/playRelease/app-play-release.aab "salida/Senda-${SENDA_VERSION}-GooglePlay.aab"
+          # Copia con nombre fijo: así el enlace .../releases/latest/download/Senda.apk siempre baja la última
+          cp "salida/Senda-${SENDA_VERSION}.apk" salida/Senda.apk
 
       - name: Publicar el APK en Releases
         uses: softprops/action-gh-release@v2
